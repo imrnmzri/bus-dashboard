@@ -342,7 +342,7 @@
 
   function init() {
     try {
-      console.log('[app] v13');
+      console.log('[app] v14');
       RapidKL.showLoading(true, 'Loading data...');
       updateRefreshBadge();
       setInterval(updateRefreshBadge, 1000);
@@ -354,6 +354,7 @@
 
       on('route-changed', function(routeId) {
         updateRouteOnMap(routeId);
+        RapidKL.setLiveRoute(routeId);
       });
 
       on('vehicles-updated', function() {
@@ -376,14 +377,7 @@
         restoreLastUsed();
 
         RapidKL.startUI();
-
-        RapidKL.fetchVehiclePositions().then(function(vehicles) {
-          state.vehicles = vehicles;
-          state.lastRefresh = Date.now();
-          RapidKL.showLoading(false);
-          refreshAll();
-          emit('ready', state);
-        });
+        emit('ready', state);
       }).catch(function(err) {
         clearTimeout(loadTimeout);
         RapidKL.showLoading(false);

@@ -5,7 +5,7 @@
 <h1 align="center">RapidKL Bus Tracker</h1>
 
 <p align="center">
-  <strong>Live bus tracking for Kuala Lumpur &mdash; see every bus on a map, get GPS-based ETAs, one tap from your home screen.</strong>
+  <strong>Live bus tracking for Kuala Lumpur &mdash; see your route's buses on a map, get GPS-based ETAs, one tap from your home screen.</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 
 ## What It Does
 
-**See every bus on a live map.** Buses update every few seconds — tap any one to see its plate number, speed, and last location.
+**See your buses on a live map.** Pick a route and its buses appear, updating about every 30 seconds — tap any one to see its plate number, speed, and last location.
 
 **GPS-based ETAs.** When a bus is on the road, the dashboard measures the actual road distance from the bus to your stop and converts it to minutes. No guesswork from a fixed timetable.
 
@@ -31,10 +31,10 @@
 ## How to Use
 
 ### 1. Open the dashboard
-Tap the link above on your phone or desktop. Every active RapidKL bus appears on the map.
+Tap the link above on your phone or desktop.
 
 ### 2. Choose your route
-Pick your bus from the dropdown. The map zooms in and draws the exact path it follows.
+Pick your bus from the dropdown. The map zooms in and draws the exact path it follows. Live buses can take up to 30 seconds to appear.
 
 ### 3. Choose your stop
 Select where you're waiting. The bottom bar shows minutes until the next bus.
@@ -63,7 +63,7 @@ It opens fullscreen without browser tabs or address bars. Schedule data is cache
 
 ## How It Works
 
-- **Live bus positions** stream from Prasarana's real-time WebSocket feed via Socket.IO.
+- **Live bus positions** stream over WebSocket from the same server as Prasarana's official [bus kiosk](https://myrapidbus.prasarana.com.my/kiosk), one channel per route.
 - **Routes, stops, and schedules** come from Malaysia's [Open API](https://developer.data.gov.my/) GTFS data, refreshed weekly and compressed for offline use.
 - **GPS-based ETAs** measure road distance from each bus to your stop using Haversine calculation along route shape polylines, with a 1.2x road factor to account for path deviations.
 - **Schedule fallback** uses GTFS data — exact `stop_times` for timetabled routes, or frequency intervals (`frequencies.txt`) for headway-based routes — filtered by the active service day.

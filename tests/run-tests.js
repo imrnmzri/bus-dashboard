@@ -7,6 +7,7 @@
 
 var fs = require('fs');
 var path = require('path');
+var zlib = require('zlib');
 
 // ─── Polyfill browser globals ───
 
@@ -33,8 +34,28 @@ global.clearTimeout = clearTimeout;
 global.setInterval = function() { return 0; };
 global.clearInterval = function() {};
 global.console = console;
-global.pako = null;
-global.io = { connect: function() { return { on: function(){}, emit: function(){}, disconnect: function(){} }; } };
+global.pako = { inflate: function(bytes) { return zlib.unzipSync(Buffer.from(bytes)); } };
+
+// Minimal Pusher stand-in that records subscriptions
+var fakePusher = null;
+global.Pusher = function() {
+  var self = this;
+  fakePusher = self;
+  self.subscribed = [];
+  self.handlers = {};
+  self.connection = { state: 'connected', bind: function() {} };
+  self.connect = function() { self.connection.state = 'connected'; };
+  self.disconnect = function() { self.connection.state = 'disconnected'; };
+  self.subscribe = function(name) {
+    self.subscribed.push(name);
+    return {
+      name: name,
+      bind: function(ev, cb) { self.handlers[name] = cb; },
+      unbind: function() { delete self.handlers[name]; }
+    };
+  };
+  self.unsubscribe = function(name) { self.subscribed.splice(self.subscribed.indexOf(name), 1); };
+};
 
 // ─── Load source files ───
 
@@ -276,6 +297,81 @@ assert(result3 !== null, 'returns schedule when no buses');
 if (result3) {
   assert(result3.isProjected === true, 'schedule fallback is marked projected');
 }
+
+console.log('  (' + passed + ' passed)\n');
+
+// ─── Live feed: parsing ───
+
+console.log('=== Live feed: parsing ===\n');
+
+// Field names as returned by the kiosk server
+var rec = { dt_gps: '2026-12-19 01:35:10', latitude: 3.2307283, longitude: 101.6769833, dir: null,
+  speed: 12, angle: 90, route: 'U1710', bus_no: 'TEST1', captain_id: 'x', trip_rev_kind: '99' };
+var rec2 = Object.assign({}, rec, { bus_no: 'TEST2' });
+
+var one = R.parseVehicles(rec, 'U1710');
+assertEqual(one.length, 1, 'single record');
+assertEqual(one[0].route_id, 'U1710', 'route id set');
+assertEqual(one[0].speed, 12, 'speed parsed');
+assertEqual(one[0].captain_id, undefined, 'captain id dropped');
+assertEqual(R.parseVehicles([rec, rec2]).length, 2, 'list');
+assertEqual(R.parseVehicles({ a: rec, b: rec2 }).length, 2, 'map keyed by bus');
+assertEqual(R.parseVehicles({ route: 'U1710', count: 2, vehicles: [rec, rec2] }).length, 2, 'wrapped list');
+assertEqual(R.parseVehicles(JSON.stringify([rec, rec2])).length, 2, 'JSON string');
+var packed = zlib.gzipSync(JSON.stringify([rec, rec2])).toString('base64');
+assertEqual(R.parseVehicles(packed).length, 2, 'compressed');
+assertEqual(R.parseVehicles({ data: packed }).length, 2, 'wrapped compressed');
+assertEqual(R.parseVehicles('not data').length, 0, 'garbage ignored');
+assertEqual(R.parseVehicles(null).length, 0, 'null ignored');
+assertEqual(R.parseVehicles(Object.assign({}, rec, { latitude: 0, longitude: 0 })).length, 0, 'zero position ignored');
+
+// ─── Live feed: channels ───
+
+console.log('=== Live feed: channels ===\n');
+
+var sdLive = { routes: {
+  'U1710': { route_id: 'U1710', short_name: '171', long_name: '' },
+  'B1000': { route_id: 'B1000', short_name: 'SUNWAY LINE', long_name: '' },
+  '30000099': { route_id: '30000099', short_name: '', long_name: 'T105' }
+}, trips: {}, stops: {}, shapes: {} };
+assertEqual(R.getChannelCode('U1710', sdLive), 'U1710', 'main route');
+assertEqual(R.getChannelCode('B1000', sdLive), 'B1000', 'BRT');
+assertEqual(R.getChannelCode('30000099', sdLive), 'T1050', 'feeder route');
+assertEqual(R.getChannelCode('123', sdLive), null, 'unknown numeric route');
+
+R.updateUI = function() {};
+R.state.static = sdLive;
+assertEqual(R.getLiveStatus(), 'idle', 'idle before a route is chosen');
+R.setLiveRoute('U1710');
+assertEqual(fakePusher.subscribed.join(), 'avl.route.U1710', 'subscribes to the route');
+assertEqual(R.getLiveStatus(), 'waiting', 'waiting before data');
+assertEqual(R.state.lastRefresh, null, 'no refresh time before data');
+
+fakePusher.handlers['avl.route.U1710'](rec);
+fakePusher.handlers['avl.route.U1710'](rec2);
+assertEqual(R.state.vehicles.length, 2, 'separate messages accumulate');
+fakePusher.handlers['avl.route.U1710'](rec);
+assertEqual(R.state.vehicles.length, 2, 'repeat message updates the same bus');
+assertEqual(R.getLiveStatus(), 'live', 'live with buses');
+assert(R.state.lastRefresh > 0, 'refresh time set by data');
+
+fakePusher.connection.state = 'unavailable';
+assertEqual(R.getLiveStatus(), 'down', 'down when disconnected');
+fakePusher.connection.state = 'connected';
+
+R.pruneStaleVehicles(Date.now() + 2 * 60 * 1000);
+assertEqual(R.state.vehicles.length, 2, 'kept after 2 minutes');
+R.pruneStaleVehicles(Date.now() + 4 * 60 * 1000);
+assertEqual(R.state.vehicles.length, 0, 'dropped after 3 minutes');
+
+fakePusher.handlers['avl.route.U1710'](rec);
+R.setLiveRoute('30000099');
+assertEqual(fakePusher.subscribed.join(), 'avl.route.T1050', 'switching leaves the old channel');
+assertEqual(R.state.vehicles.length, 0, 'switching clears old buses');
+fakePusher.handlers['avl.route.T1050'](Object.assign({}, rec, { route: 'T1050' }));
+assertEqual(R.state.vehicles[0].route_id, '30000099', 'feeder bus gets our route id');
+R.setLiveRoute(null);
+assertEqual(fakePusher.subscribed.length, 0, 'clearing the route unsubscribes');
 
 console.log('  (' + passed + ' passed)\n');
 

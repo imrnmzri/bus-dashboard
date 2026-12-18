@@ -61,6 +61,15 @@
     return html;
   }
 
+  // Live feed status -> dot colour, and text for when no buses are showing
+  var LIVE_DOT = { idle: '', waiting: 'warn', empty: 'warn', live: 'ok', down: 'fail' };
+  var LIVE_TEXT = { waiting: 'Waiting for live buses\u2026', empty: 'No live buses', down: 'Live feed offline' };
+
+  function busCountText(count) {
+    if (count > 0) return count + ' bus' + (count !== 1 ? 'es' : '');
+    return LIVE_TEXT[RapidKL.getLiveStatus()] || '';
+  }
+
   function updateBottomBar(nextStop, staticData) {
     var state = RapidKL.state;
 
@@ -77,7 +86,7 @@
     }
 
     setStatus('stat-static', 'ok');
-    setStatus('stat-live', state.vehicles && state.vehicles.length > 0 ? 'ok' : 'warn');
+    setStatus('stat-live', LIVE_DOT[RapidKL.getLiveStatus()]);
 
     var routeId = state.selectedRouteId;
     var stopId = state.selectedStopId || null;
@@ -105,7 +114,7 @@
       el('stop-name').textContent = stopId ? (nextStop && nextStop.stopName ? nextStop.stopName : 'No schedule') : 'Select a stop';
       el('eta-text').textContent = '-- min';
       el('eta-text').className = nextStop && nextStop.isProjected ? '' : 'live';
-      el('bus-count').textContent = '';
+      el('bus-count').textContent = busCountText(nextStop ? nextStop.busCount : 0);
       setStatus('stat-match', 'warn');
       return;
     }
@@ -125,11 +134,7 @@
 
     setStatus('stat-match', nextStop.arrivalSeconds > 0 ? 'ok' : 'warn');
 
-    if (nextStop.busCount > 0) {
-      el('bus-count').textContent = nextStop.busCount + ' bus' + (nextStop.busCount !== 1 ? 'es' : '');
-    } else {
-      el('bus-count').textContent = '';
-    }
+    el('bus-count').textContent = busCountText(nextStop.busCount);
   }
 
   function updateUI() {

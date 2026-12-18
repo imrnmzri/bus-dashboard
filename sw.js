@@ -1,17 +1,17 @@
-var CACHE = 'rapidkl-v12';
+var CACHE = 'rapidkl-v14';
 
 // Assets to pre-cache on install
 var PRECACHE = [
   '/',
   '/index.html',
-  '/css/style.css',
-  '/js/app.js?v=13',
-  '/js/gtfs-static.js?v=13',
-  '/js/favorites.js?v=13',
-  '/js/live-socket.js?v=13',
-  '/js/scheduler.js?v=13',
-  '/js/map.js?v=13',
-  '/js/ui.js?v=13',
+  '/css/style.css?v=14',
+  '/js/app.js?v=14',
+  '/js/gtfs-static.js?v=14',
+  '/js/favorites.js?v=14',
+  '/js/live-socket.js?v=14',
+  '/js/scheduler.js?v=14',
+  '/js/map.js?v=14',
+  '/js/ui.js?v=14',
   '/assets/icon-180.png',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
@@ -20,8 +20,7 @@ var PRECACHE = [
 
 // Patterns that should NEVER be cached (live data, sockets, etc.)
 var NO_CACHE = [
-  'rapidbus-socketio-avl',
-  'socket.io'
+  'myrapidbus.prasarana.com.my'
 ];
 
 function shouldSkipCache(url) {

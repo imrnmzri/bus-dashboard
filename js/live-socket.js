@@ -1,19 +1,28 @@
 (function() {
   'use strict';
 
-  var _c = [111,50,56,51,99,100,117,114,109,109,111,102,48,115,100,104,105,104,49,48,115,57,104,101,110,102,102,51,106,108,52,103];
-  var SID = '';
-  for (var _i = 0; _i < _c.length; _i++) SID += String.fromCharCode(_c[_i]);
+  // Live positions come from the same Pusher-compatible server as the official
+  // kiosk (https://myrapidbus.prasarana.com.my/kiosk): one public channel per
+  // route. The app key is a public client identifier sent to every visitor.
+  var APP_KEY = '822d7c7ba5788a2509272e195c8c5e53226ec4cd';
+  var WS_HOST = 'myrapidbus.prasarana.com.my';
+  var WS_PATH = '/avl';
+  var CHANNEL_PREFIX = 'avl.route.';
+  var EVENT = 'avl.data';
 
-  var SOCKET_URL = 'https://rapidbus-socketio-avl.prasarana.com.my';
-  var PROVIDER = 'RKL';
-  var RELOAD_MS = 5000;
+  // Buses report about every 30s. Forget one after 3 minutes of silence so an
+  // old position can never produce a "live" ETA.
+  var STALE_MS = 3 * 60 * 1000;
+  var PRUNE_MS = 10 * 1000;
+  var WAIT_MS = 60 * 1000;
 
-  var socket = null;
-  var vehicles = [];
-  var reloadTimer = null;
-  var emptyCount = 0;
-  var connected = false;
+  var pusher = null;
+  var channel = null;
+  var routeId = null;
+  var waitingSince = 0;
+  var buses = {}; // bus id -> { vehicle, seen }
+
+  // ─── Parsing ───
 
   function decompress(base64) {
     var raw = atob(base64);
@@ -25,19 +34,48 @@
     return text;
   }
 
-  function parseVehicles(json) {
+  // Find the vehicle records in a message. Handles one record, a list or map of
+  // records, wrappers such as { vehicles: [...] }, and any of those sent as a
+  // JSON string or as base64-encoded compressed JSON.
+  function extractRecords(payload, depth) {
+    depth = depth || 0;
+    if (!payload || depth > 5) return [];
+
+    if (typeof payload === 'string') {
+      var parsed;
+      try { parsed = JSON.parse(payload); }
+      catch (e) {
+        try { parsed = JSON.parse(decompress(payload)); }
+        catch (e2) { return []; }
+      }
+      return extractRecords(parsed, depth + 1);
+    }
+    if (typeof payload !== 'object') return [];
+    if (payload.latitude !== undefined && payload.longitude !== undefined) return [payload];
+
+    var records = [];
+    for (var key in payload) {
+      var value = payload[key];
+      // Short strings are plain fields (route name, timestamp), not data
+      if (typeof value === 'string' && value.length < 40) continue;
+      records = records.concat(extractRecords(value, depth + 1));
+    }
+    return records;
+  }
+
+  function parseVehicles(payload, forRouteId) {
     var result = [];
-    for (var key in json) {
-      var b = json[key];
-      if (!b) continue;
+    var records = extractRecords(payload);
+    for (var i = 0; i < records.length; i++) {
+      var b = records[i];
       var lat = parseFloat(b.latitude);
       var lng = parseFloat(b.longitude);
-      if (isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) continue;
+      if (!b.bus_no || isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) continue;
       result.push({
-        id: b.bus_no || key,
-        bus_no: b.bus_no || '',
-        captain_id: b.captain_id || '',
-        route_id: b.route || null,
+        id: b.bus_no,
+        bus_no: b.bus_no,
+        // The channel already tells us which route this is
+        route_id: forRouteId || b.route || null,
         route_name: b.route || '',
         direction_id: b.dir === '02' ? 0 : 1,
         dir: b.dir || '',
@@ -45,126 +83,132 @@
         bearing: parseInt(b.angle) || 0,
         speed: parseInt(b.speed) || 0,
         gps_time: b.dt_gps || '',
-        vehicle_label: b.bus_no || '',
+        vehicle_label: b.bus_no,
         trip_status: b.trip_rev_kind || ''
       });
     }
     return result;
   }
 
-  function onData(raw) {
-    try {
-      var json = decompress(raw);
-      var data = JSON.parse(json);
-      var newVehicles = parseVehicles(data);
-
-      if (newVehicles.length === 0 && vehicles.length > 0) {
-        emptyCount++;
-        if (emptyCount < 3) return;
-      } else {
-        emptyCount = 0;
-      }
-
-      vehicles = newVehicles;
-
-      if (window.RapidKL && window.RapidKL.state) {
-        window.RapidKL.state.vehicles = vehicles;
-        window.RapidKL.state.lastRefresh = Date.now();
-      }
-      if (window.RapidKL && window.RapidKL.emit) {
-        window.RapidKL.emit('vehicles-updated', vehicles);
-      }
-    } catch (e) {
-      console.warn('[socket] Parse error:', e.message);
-    }
+  // Main routes use their GTFS id (U1710). Feeder routes have numeric GTFS ids,
+  // so their code is the route name plus "0" (T105 -> T1050).
+  function getChannelCode(id, staticData) {
+    if (!id) return null;
+    if (!/^\d+$/.test(id)) return id;
+    var r = staticData && staticData.routes ? staticData.routes[id] : null;
+    var name = r ? (r.short_name || r.long_name || '') : '';
+    return /^T\d+$/.test(name) ? name + '0' : null;
   }
 
-  function emitReload() {
-    if (socket) {
-      socket.emit('onFts-reload', { sid: SID, uid: '', provider: PROVIDER, route: '' });
-    }
+  // ─── State ───
+
+  function publish() {
+    var list = [];
+    for (var id in buses) list.push(buses[id].vehicle);
+    RapidKL.state.vehicles = list;
+    RapidKL.emit('vehicles-updated', list);
   }
 
-  function connect() {
-    if (socket && socket.connected) return;
-
-    if (!socket) {
-      console.log('[socket] Connecting...');
-      socket = io.connect(SOCKET_URL, { transports: ['websocket'] });
-    } else if (!socket.connected) {
-      console.log('[socket] Reconnecting...');
-      socket.connect();
-    } else {
+  function onData(payload) {
+    var list = parseVehicles(payload, routeId);
+    if (list.length === 0) {
+      console.warn('[live] Message without usable vehicles');
       return;
     }
+    var now = Date.now();
+    for (var i = 0; i < list.length; i++) buses[list[i].id] = { vehicle: list[i], seen: now };
+    RapidKL.state.lastRefresh = now;
+    publish();
+  }
 
-    socket.on('connect', function() {
-      console.log('[socket] Connected');
-      connected = true;
-      emitReload();
-      if (reloadTimer) clearInterval(reloadTimer);
-      reloadTimer = setInterval(emitReload, RELOAD_MS);
-      if (window.RapidKL && window.RapidKL.setStatus) {
-        window.RapidKL.setStatus('stat-live', 'ok');
-      }
+  function pruneStale(now) {
+    var cutoff = (now || Date.now()) - STALE_MS;
+    var changed = false;
+    for (var id in buses) {
+      if (buses[id].seen < cutoff) { delete buses[id]; changed = true; }
+    }
+    if (changed) publish();
+  }
+
+  // 'idle' no route chosen | 'down' no connection | 'waiting' connected, nothing
+  // yet | 'empty' connected, nothing for a while | 'live' receiving buses
+  function getLiveStatus() {
+    if (!routeId) return 'idle';
+    var conn = pusher ? pusher.connection.state : 'failed';
+    if (conn !== 'connected' && conn !== 'connecting' && conn !== 'initialized') return 'down';
+    for (var id in buses) return 'live';
+    return Date.now() - waitingSince < WAIT_MS ? 'waiting' : 'empty';
+  }
+
+  // ─── Connection ───
+
+  function ensureConnected() {
+    if (pusher) { pusher.connect(); return; }
+    if (typeof Pusher === 'undefined') {
+      console.warn('[live] Pusher library not loaded');
+      return;
+    }
+    pusher = new Pusher(APP_KEY, {
+      cluster: 'mt1', // required by the library, unused with a custom host
+      wsHost: WS_HOST,
+      wsPath: WS_PATH,
+      wssPort: 443,
+      forceTLS: true,
+      enabledTransports: ['ws', 'wss'],
+      disableStats: true
     });
-
-    socket.on('onFts-client', onData);
-
-    socket.on('disconnect', function(reason) {
-      console.log('[socket] Disconnected: ' + reason);
-      connected = false;
-      if (reloadTimer) { clearInterval(reloadTimer); reloadTimer = null; }
-      if (window.RapidKL && window.RapidKL.setStatus) {
-        window.RapidKL.setStatus('stat-live', 'warn');
-      }
-    });
-
-    socket.on('reconnect', function(attempt) {
-      console.log('[socket] Reconnected #' + attempt);
-      connected = true;
-      emitReload();
-      if (reloadTimer) clearInterval(reloadTimer);
-      reloadTimer = setInterval(emitReload, RELOAD_MS);
-      if (window.RapidKL && window.RapidKL.setStatus) {
-        window.RapidKL.setStatus('stat-live', 'ok');
-      }
+    pusher.connection.bind('state_change', function(s) {
+      console.log('[live] ' + s.previous + ' -> ' + s.current);
+      if (s.current === 'connected') waitingSince = Date.now();
+      RapidKL.updateUI();
     });
   }
 
-  function disconnect() {
-    if (socket) {
-      socket.disconnect();
-      socket = null;
+  function setLiveRoute(id) {
+    id = id || null;
+    if (id === routeId) return;
+
+    if (channel) {
+      channel.unbind(EVENT, onData);
+      pusher.unsubscribe(channel.name);
+      channel = null;
     }
-    if (reloadTimer) { clearInterval(reloadTimer); reloadTimer = null; }
+    routeId = id;
+    buses = {};
+    waitingSince = Date.now();
+    RapidKL.state.lastRefresh = null;
+
+    var code = getChannelCode(id, RapidKL.state.static);
+    if (code) {
+      ensureConnected();
+      if (pusher) {
+        channel = pusher.subscribe(CHANNEL_PREFIX + code);
+        channel.bind(EVENT, onData);
+      }
+    } else if (id) {
+      console.warn('[live] No live channel known for route ' + id);
+    }
+    publish();
   }
 
   function handleVisibility() {
+    if (!pusher) return;
     if (document.hidden) {
-      console.log('[socket] Page hidden — disconnecting');
-      disconnect();
+      pusher.disconnect();
     } else {
-      console.log('[socket] Page visible — connecting');
-      connect();
+      pruneStale();
+      // Pusher resubscribes to the current channel by itself
+      if (channel) pusher.connect();
     }
   }
 
-  function fetchVehiclePositions() {
-    return new Promise(function(resolve) {
-      connect();
-      var start = Date.now();
-      var wait = setInterval(function() {
-        if (vehicles.length > 0 || Date.now() - start > 20000) {
-          clearInterval(wait);
-          resolve(vehicles);
-        }
-      }, 300);
-    });
-  }
-
   document.addEventListener('visibilitychange', handleVisibility);
+  setInterval(function() { pruneStale(); }, PRUNE_MS);
 
   window.RapidKL = window.RapidKL || {};
-  window.RapidKL.fetchVehiclePositions = fetchVehiclePositions;
+  window.RapidKL.setLiveRoute = setLiveRoute;
+  window.RapidKL.getLiveStatus = getLiveStatus;
+  window.RapidKL.parseVehicles = parseVehicles;
+  window.RapidKL.getChannelCode = getChannelCode;
+  window.RapidKL.pruneStaleVehicles = pruneStale;
 })();
