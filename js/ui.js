@@ -29,16 +29,25 @@
       return;
     }
 
-    var stops = RapidKL.getStopsForRoute(routeId, state.static);
+    var groups = RapidKL.getStopGroups(routeId, state.static);
+    var count = groups.reduce(function(n, g) { return n + g.stops.length; }, 0);
     select.disabled = false;
-    select.innerHTML = '<option value="">All stops (' + stops.length + ')</option>';
+    select.innerHTML = '<option value="">All stops (' + count + ')</option>';
 
-    for (var i = 0; i < stops.length; i++) {
-      var opt = document.createElement('option');
-      opt.value = stops[i].stop_id;
-      opt.textContent = stops[i].name;
-      select.appendChild(opt);
-    }
+    groups.forEach(function(group) {
+      var parent = select;
+      if (groups.length > 1) {
+        parent = document.createElement('optgroup');
+        parent.label = 'Towards ' + group.towards;
+        select.appendChild(parent);
+      }
+      group.stops.forEach(function(stop) {
+        var opt = document.createElement('option');
+        opt.value = stop.stop_id;
+        opt.textContent = stop.name;
+        parent.appendChild(opt);
+      });
+    });
   }
 
   function renderStopProgress(stops, selectedStopId, bestBusDistance, stopDistances) {
@@ -62,12 +71,30 @@
   }
 
   // Live feed status -> dot colour, and text for when no buses are showing
-  var LIVE_DOT = { idle: '', waiting: 'warn', empty: 'warn', live: 'ok', down: 'fail' };
-  var LIVE_TEXT = { waiting: 'Waiting for live buses\u2026', empty: 'No live buses', down: 'Live feed offline' };
+  var LIVE_DOT = { idle: '', waiting: 'warn', empty: 'warn', limited: 'warn', live: 'ok', down: 'fail' };
+  var LIVE_TEXT = { limited: 'Limited live data', waiting: 'Waiting for live buses\u2026', empty: 'No live buses', down: 'Live feed offline' };
+
+  var KIOSK_URL = 'https://myrapidbus.prasarana.com.my/kiosk';
 
   function busCountText(count) {
-    if (count > 0) return count + ' bus' + (count !== 1 ? 'es' : '');
-    return LIVE_TEXT[RapidKL.getLiveStatus()] || '';
+    var status = RapidKL.getLiveStatus();
+    if (count > 0) {
+      return count + ' bus' + (count !== 1 ? 'es' : '') + (status === 'limited' ? ' \u00B7 limited' : '');
+    }
+    return LIVE_TEXT[status] || '';
+  }
+
+  // When buses may be missing, the count links to the official kiosk
+  function renderBusCount(count) {
+    var link = el('bus-count');
+    link.textContent = busCountText(count);
+    if (RapidKL.getLiveStatus() === 'limited') {
+      link.href = KIOSK_URL;
+      link.title = 'Some buses may be missing. Open the official kiosk to see them all.';
+    } else {
+      link.removeAttribute('href');
+      link.removeAttribute('title');
+    }
   }
 
   function updateBottomBar(nextStop, staticData) {
@@ -81,6 +108,7 @@
       el('eta-text').textContent = '-- min';
       el('eta-text').className = 'live';
       el('bus-count').textContent = '';
+      el('bus-count').removeAttribute('href');
       el('stop-progress').innerHTML = '';
       return;
     }
@@ -96,6 +124,7 @@
       el('eta-text').textContent = '-- min';
       el('eta-text').className = 'live';
       el('bus-count').textContent = '';
+      el('bus-count').removeAttribute('href');
       el('stop-progress').innerHTML = '';
       return;
     }
@@ -114,7 +143,7 @@
       el('stop-name').textContent = stopId ? (nextStop && nextStop.stopName ? nextStop.stopName : 'No schedule') : 'Select a stop';
       el('eta-text').textContent = '-- min';
       el('eta-text').className = nextStop && nextStop.isProjected ? '' : 'live';
-      el('bus-count').textContent = busCountText(nextStop ? nextStop.busCount : 0);
+      renderBusCount(nextStop ? nextStop.busCount : 0);
       setStatus('stat-match', 'warn');
       return;
     }
@@ -134,11 +163,12 @@
 
     setStatus('stat-match', nextStop.arrivalSeconds > 0 ? 'ok' : 'warn');
 
-    el('bus-count').textContent = busCountText(nextStop.busCount);
+    renderBusCount(nextStop.busCount);
   }
 
   function updateUI() {
     var state = RapidKL.state;
+    RapidKL.syncPickers();
     if (!state.static) {
       updateBottomBar(null, null);
       return;

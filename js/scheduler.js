@@ -249,43 +249,67 @@
     return stopDists[stopId];
   }
 
-  // Get the shape for a route, preferring a trip that serves the given stop
-  function getRouteShape(routeId, staticData, stopId) {
-    if (!staticData || !staticData.shapes || !staticData.trips) return null;
+  /**
+   * The distinct paths a route runs: usually one per direction, or a single loop.
+   * Trips sharing a shape are one path, with their stop lists combined in order.
+   * Returns [{ direction_id, shape, stopIds }], cached on staticData.
+   */
+  function getRoutePaths(routeId, staticData) {
+    if (!routeId || !staticData || !staticData.trips) return [];
+    if (!staticData._pathCache) staticData._pathCache = {};
+    if (staticData._pathCache[routeId]) return staticData._pathCache[routeId];
 
-    // Cache by (routeId, stopId) since stopId steers to a specific trip's shape
-    if (!staticData._shapeCache) staticData._shapeCache = {};
-    var cacheKey = routeId + '|' + (stopId || '');
-    if (staticData._shapeCache[cacheKey] !== undefined) {
-      return staticData._shapeCache[cacheKey];
-    }
-
-    var anyShape = null;
-
+    var byKey = {}, paths = [];
     for (var tid in staticData.trips) {
-      if (staticData.trips[tid].route_id !== routeId) continue;
-      if (!staticData.trips[tid].shape_id) continue;
+      var trip = staticData.trips[tid];
+      if (trip.route_id !== routeId || !trip.stop_times || trip.stop_times.length === 0) continue;
 
-      var s = staticData.shapes[staticData.trips[tid].shape_id];
-      if (!s || s.length < 2) continue;
-
-      if (!anyShape) anyShape = s;
-
-      if (stopId) {
-        var times = staticData.trips[tid].stop_times;
-        if (times) {
-          for (var j = 0; j < times.length; j++) {
-            if (times[j].stop_id === stopId) {
-              staticData._shapeCache[cacheKey] = s;
-              return s;
-            }
-          }
-        }
+      var ids = trip.stop_times.map(function(st) { return st.stop_id; }).filter(Boolean);
+      var key = trip.shape_id || ids.join('|');
+      var path = byKey[key];
+      if (!path) {
+        var shape = staticData.shapes ? staticData.shapes[trip.shape_id] : null;
+        path = byKey[key] = {
+          direction_id: trip.direction_id,
+          shape: shape && shape.length >= 2 ? shape : null,
+          stopIds: []
+        };
+        paths.push(path);
+      }
+      // Add stops this path does not have yet, after the stop they follow
+      var at = -1;
+      for (var i = 0; i < ids.length; i++) {
+        var found = path.stopIds.indexOf(ids[i]);
+        if (found === -1) { path.stopIds.splice(++at, 0, ids[i]); }
+        else if (found > at) { at = found; }
       }
     }
+    paths.sort(function(a, b) { return (a.direction_id || 0) - (b.direction_id || 0); });
+    staticData._pathCache[routeId] = paths;
+    return paths;
+  }
 
-    staticData._shapeCache[cacheKey] = anyShape;
-    return anyShape;
+  // Paths on which a bus can be boarded at this stop. The end of one direction is
+  // the start of the other, so skip paths that finish here if any path continues.
+  function getPathsForStop(routeId, stopId, staticData) {
+    var serving = getRoutePaths(routeId, staticData).filter(function(p) {
+      return p.stopIds.indexOf(stopId) !== -1;
+    });
+    var boarding = serving.filter(function(p) {
+      return p.stopIds[p.stopIds.length - 1] !== stopId;
+    });
+    return boarding.length > 0 ? boarding : serving;
+  }
+
+  // The path to show for a route: the one serving the stop, else the first
+  function getMainPath(routeId, staticData, stopId) {
+    var serving = stopId ? getPathsForStop(routeId, stopId, staticData) : [];
+    return serving[0] || getRoutePaths(routeId, staticData)[0] || null;
+  }
+
+  function getRouteShape(routeId, staticData, stopId) {
+    var path = getMainPath(routeId, staticData, stopId);
+    return path ? path.shape : null;
   }
 
   // Precalculate cumulative distances for a shape
@@ -297,11 +321,32 @@
     return cum;
   }
 
-  // Calculate LIVE ETA based on bus GPS positions
+  // Calculate LIVE ETA based on bus GPS positions: the soonest bus on any path
+  // that serves the stop
   function getLiveETA(selectedRouteId, selectedStopId, vehicles, staticData) {
     if (!selectedRouteId || !selectedStopId) return null;
 
-    var shape = getRouteShape(selectedRouteId, staticData, selectedStopId);
+    var allPaths = getRoutePaths(selectedRouteId, staticData);
+    var serving = getPathsForStop(selectedRouteId, selectedStopId, staticData);
+    var best = null;
+
+    for (var i = 0; i < serving.length; i++) {
+      var path = serving[i];
+      // With two directions, only count buses known to be travelling this way
+      var candidates = allPaths.length < 2 ? vehicles : vehicles.filter(function(v) {
+        return v.direction_id === path.direction_id;
+      });
+      var eta = getLiveETAOnPath(path, selectedRouteId, selectedStopId, candidates, staticData);
+      if (!eta) continue;
+      // Stop progress is drawn for the first path only
+      if (i > 0) eta.bestBusDistance = null;
+      if (!best || eta.arrivalSeconds < best.arrivalSeconds) best = eta;
+    }
+    return best;
+  }
+
+  function getLiveETAOnPath(path, selectedRouteId, selectedStopId, vehicles, staticData) {
+    var shape = path.shape;
     if (!shape) return null;
 
     var cumDist = buildCumDist(shape);
@@ -318,11 +363,11 @@
     // Find the first stop's shape distance to detect terminal-idling buses
     var firstStopDist = 0;
     var lastStopDist = totalKm;
-    var stops = getStopsForRoute(selectedRouteId, staticData, selectedStopId);
-    if (stops.length > 0) {
-      var fsd = getStopDistanceOnShape(selectedRouteId, stops[0].stop_id, shape, cumDist, staticData);
+    var stopIds = path.stopIds;
+    if (stopIds.length > 0) {
+      var fsd = getStopDistanceOnShape(selectedRouteId, stopIds[0], shape, cumDist, staticData);
       if (fsd !== null && fsd !== undefined) firstStopDist = fsd;
-      var lsd = getStopDistanceOnShape(selectedRouteId, stops[stops.length-1].stop_id, shape, cumDist, staticData);
+      var lsd = getStopDistanceOnShape(selectedRouteId, stopIds[stopIds.length-1], shape, cumDist, staticData);
       if (lsd !== null && lsd !== undefined) lastStopDist = lsd;
     }
 
@@ -362,6 +407,12 @@
 
       // Apply a road factor: shape distance * 1.2 to account for deviations
       var etaSeconds = (remainingKm * 1.2 / speedKmh) * 3600;
+
+      // A moving bus has kept going since its last GPS fix
+      if (v.ts && v.speed > 3) {
+        var ageSeconds = Math.max(0, (Date.now() - v.ts) / 1000);
+        etaSeconds = Math.max(0, etaSeconds - ageSeconds);
+      }
 
       var candidate = {
         seconds: etaSeconds,
@@ -595,43 +646,35 @@
     return null;
   }
 
+  // Stops in travel order along one path: the one serving stopId, else the first
   function getStopsForRoute(routeId, staticData, stopId) {
-    if (!routeId || !staticData) return [];
-    var stopMap = {}, orderMap = {};
-    var targetTrip = null;
+    var path = getMainPath(routeId, staticData, stopId);
+    return path ? listStops(path.stopIds, staticData) : [];
+  }
 
-    for (var tid in staticData.trips) {
-      if (staticData.trips[tid].route_id !== routeId) continue;
-      if (!staticData.trips[tid].stop_times || staticData.trips[tid].stop_times.length === 0) continue;
+  function listStops(stopIds, staticData) {
+    return stopIds.map(function(id, i) {
+      var s = staticData.stops[id];
+      return { stop_id: id, name: s ? s.name : id, order: i };
+    });
+  }
 
-      if (!targetTrip) targetTrip = staticData.trips[tid];
-
-      if (stopId) {
-        for (var j = 0; j < staticData.trips[tid].stop_times.length; j++) {
-          if (staticData.trips[tid].stop_times[j].stop_id === stopId) {
-            targetTrip = staticData.trips[tid];
-            break;
-          }
-        }
-      }
-    }
-    if (!targetTrip) return [];
-
-    for (var i = 0; i < targetTrip.stop_times.length; i++) {
-      var st = targetTrip.stop_times[i];
-      if (!st.stop_id || stopMap[st.stop_id]) continue;
-      stopMap[st.stop_id] = true;
-      orderMap[st.stop_id] = i;
-    }
-
-    var stops = staticData.stops;
-    var result = [];
-    for (var sid in stopMap) {
-      var s = stops[sid];
-      result.push({ stop_id: sid, name: s ? s.name : sid, order: orderMap[sid] !== undefined ? orderMap[sid] : 9999 });
-    }
-    result.sort(function(a, b) { return a.order - b.order; });
-    return result;
+  /**
+   * Every stop on the route, grouped by direction, each listed once under a
+   * direction in which it can be boarded: [{ towards, direction_id, stops }]
+   */
+  function getStopGroups(routeId, staticData) {
+    return getRoutePaths(routeId, staticData).map(function(path) {
+      var ids = path.stopIds.filter(function(id) {
+        return getMainPath(routeId, staticData, id) === path;
+      });
+      var last = staticData.stops[path.stopIds[path.stopIds.length - 1]];
+      return {
+        towards: last ? last.name : '',
+        direction_id: path.direction_id,
+        stops: listStops(ids, staticData)
+      };
+    });
   }
 
   function getTimeUntil(nextStop) {
@@ -665,6 +708,9 @@
   window.RapidKL = window.RapidKL || {};
   window.RapidKL.getNextStop = getNextStop;
   window.RapidKL.getStopsForRoute = getStopsForRoute;
+  window.RapidKL.getStopGroups = getStopGroups;
+  window.RapidKL.getRoutePaths = getRoutePaths;
+  window.RapidKL.getPathsForStop = getPathsForStop;
   window.RapidKL.getTimeUntil = getTimeUntil;
   window.RapidKL.getAllStopDistances = getAllStopDistances;
 

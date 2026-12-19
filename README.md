@@ -34,10 +34,10 @@
 Tap the link above on your phone or desktop.
 
 ### 2. Choose your route
-Pick your bus from the dropdown. The map zooms in and draws the exact path it follows. Live buses can take up to 30 seconds to appear.
+Tap the route box and type part of the number or name, or scroll the list. The map zooms in and draws the path it follows in each direction. Live buses can take up to 30 seconds to appear.
 
 ### 3. Choose your stop
-Select where you're waiting. The bottom bar shows minutes until the next bus.
+Select where you're waiting — you can type to search here too. On two-way routes, stops are grouped by where the bus is heading. The bottom bar shows minutes until the next bus.
 
 ### 4. Read the ETA
 **Green** means there's a bus on the road and the time is from its GPS position. **White** means no bus is nearby, so it falls back to schedule data — either exact timetables or frequency-based intervals.
@@ -63,7 +63,7 @@ It opens fullscreen without browser tabs or address bars. Schedule data is cache
 
 ## How It Works
 
-- **Live bus positions** stream over WebSocket from the same server as Prasarana's official [bus kiosk](https://myrapidbus.prasarana.com.my/kiosk), one channel per route.
+- **Live bus positions** come from Malaysia's open [GTFS-Realtime feed](https://developer.data.gov.my/realtime-api/gtfs-realtime), checked every 30 seconds.
 - **Routes, stops, and schedules** come from Malaysia's [Open API](https://developer.data.gov.my/) GTFS data, refreshed weekly and compressed for offline use.
 - **GPS-based ETAs** measure road distance from each bus to your stop using Haversine calculation along route shape polylines, with a 1.2x road factor to account for path deviations.
 - **Schedule fallback** uses GTFS data — exact `stop_times` for timetabled routes, or frequency intervals (`frequencies.txt`) for headway-based routes — filtered by the active service day.
@@ -78,11 +78,14 @@ Green means a bus is on the road and the ETA comes from its real GPS position �
 **How accurate is the ETA?**
 Green times account for the bus's actual speed and road distance. They're as accurate as the GPS data Prasarana publishes, plus some margin for traffic. White times are schedule approximations — for frequency-based routes they're derived from headway intervals (e.g. every 15 minutes), not exact departure times.
 
+**What does "limited" mean?**
+On main (non-feeder) routes the open feed leaves out many buses, so the bus count says "limited" and links to Prasarana's official [bus kiosk](https://myrapidbus.prasarana.com.my/kiosk). The ETA still uses any bus it can see, or the schedule.
+
 **Does it work without internet?**
 Schedules are cached on your phone and work offline. Live bus positions and the map tiles need a connection.
 
 **Where does the data come from?**
-Live bus positions come from Prasarana's real-time feed. Routes, stops, and timetables come from Malaysia's Open API GTFS data. The map uses OpenStreetMap tiles — no API key required.
+Live bus positions come from Malaysia's open GTFS-Realtime feed. Routes, stops, and timetables come from Malaysia's Open API GTFS data. The map uses OpenStreetMap tiles — no API key required.
 
 **Who made this?**
 A bus rider who got tired of guessing whether to run for the stop or wait for the next one.

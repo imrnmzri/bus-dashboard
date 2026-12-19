@@ -28,11 +28,13 @@
    *   bus_no: string,
    *   route_id: string|null,
    *   route_name: string,
+   *   direction_id: number|null,
    *   lat: number,
    *   lng: number,
    *   bearing: number,
    *   speed: number,
    *   gps_time: string,
+   *   ts: number,
    *   vehicle_label: string,
    *   trip_status: string
    * }} Vehicle
@@ -153,6 +155,7 @@
       state.selectedStopId = select.value || null;
       if (state.selectedRouteId) RapidKL.Favorites.setLast(state.selectedRouteId, state.selectedStopId);
       renderFavorites();
+      updateRouteOnMap(state.selectedRouteId);
       RapidKL.highlightStop(state.selectedStopId);
       RapidKL.updateUI();
     });
@@ -167,7 +170,7 @@
       }
       state.selectedRouteId = routeId;
       RapidKL.populateStopDropdown(routeId);
-      var sc = getStopsWithCoords(routeId, stopId || null);
+      var sc = getStopsWithCoords(routeId);
       if (ss && stopId) {
         setTimeout(function() {
           for (var j = 0; j < ss.options.length; j++) {
@@ -204,14 +207,17 @@
     return s ? s.name : stopId;
   }
 
-  function getStopsWithCoords(routeId, stopId) {
+  function getStopsWithCoords(routeId) {
     if (!state.static || !state.static.stops) return [];
-    var stops = RapidKL.getStopsForRoute(routeId, state.static, stopId || undefined);
     var stopsDb = state.static.stops;
-    return stops.map(function(s) {
-      var db = stopsDb[s.stop_id];
-      return db ? { stop_id: s.stop_id, name: s.name, lat: db.lat, lon: db.lon, order: s.order } : null;
-    }).filter(function(s) { return s !== null && s.lat !== 0; });
+    var result = [];
+    RapidKL.getStopGroups(routeId, state.static).forEach(function(group) {
+      group.stops.forEach(function(s) {
+        var db = stopsDb[s.stop_id];
+        if (db && db.lat !== 0) result.push({ stop_id: s.stop_id, name: s.name, lat: db.lat, lon: db.lon });
+      });
+    });
+    return result;
   }
 
   function renderFavorites() {
@@ -280,21 +286,13 @@
 
   // ─── Map helpers ───
 
-  function findRouteShape(routeId) {
-    if (!routeId || !state.static || !state.static.trips) return null;
-    for (var tid in state.static.trips) {
-      if (state.static.trips[tid].route_id === routeId && state.static.trips[tid].shape_id) {
-        var shape = state.static.shapes[state.static.trips[tid].shape_id];
-        if (shape && shape.length >= 2) return shape;
-      }
-    }
-    return null;
-  }
-
   function updateRouteOnMap(routeId) {
     if (!routeId) { RapidKL.clearRoute(); return; }
-    var shape = findRouteShape(routeId);
-    if (shape) { RapidKL.drawRoute(shape); } else { RapidKL.clearRoute(); }
+    var stopId = state.selectedStopId;
+    RapidKL.drawRoute(
+      RapidKL.getRoutePaths(routeId, state.static),
+      stopId ? RapidKL.getPathsForStop(routeId, stopId, state.static) : null
+    );
   }
 
   function resolveVehicleRoutes() {
@@ -342,7 +340,7 @@
 
   function init() {
     try {
-      console.log('[app] v14');
+      console.log('[app] v19');
       RapidKL.showLoading(true, 'Loading data...');
       updateRefreshBadge();
       setInterval(updateRefreshBadge, 1000);
@@ -361,6 +359,7 @@
         refreshAll();
       });
 
+      RapidKL.setupPickers();
       setupRouteDropdown();
       setupStopDropdown();
       setupFavorites();

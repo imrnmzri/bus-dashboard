@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="RapidKL">
   <meta name="theme-color" content="#080c12">
   <meta name="description" content="Live bus tracking for RapidKL buses in Kuala Lumpur">
@@ -14,9 +14,8 @@
   <title>RapidKL Bus Tracker</title>
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="css/style.css?v=14">
+  <link rel="stylesheet" href="css/style.css?v=19">
 
-  <script src="https://cdn.jsdelivr.net/npm/pusher-js@8.6.0/dist/web/pusher.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
@@ -33,7 +32,7 @@
             <span class="status-dot" id="stat-live" title="Live feed"></span>
             <span class="status-dot" id="stat-match" title="Trip match"></span>
           </div>
-          <div id="refresh-badge" title="v14">&#10227; --</div>
+          <div id="refresh-badge" title="v19">&#10227; --</div>
         </header>
 
         <div id="map-overlay">
@@ -60,7 +59,7 @@
         <div id="bottom-info">
           <span id="stop-name">Select a route to begin</span>
           <span id="eta-text">-- min</span>
-          <span id="bus-count"></span>
+          <a id="bus-count" target="_blank" rel="noopener"></a>
         </div>
       </div>
     </main>
@@ -73,13 +72,14 @@
 
   <div class="error-toast" id="error-toast"></div>
 
-  <script src="js/gtfs-static.js?v=14"></script>
-  <script src="js/favorites.js?v=14"></script>
-  <script src="js/live-socket.js?v=14"></script>
-  <script src="js/scheduler.js?v=14"></script>
-  <script src="js/map.js?v=14"></script>
-  <script src="js/ui.js?v=14"></script>
-  <script src="js/app.js?v=14"></script>
+  <script src="js/gtfs-static.js?v=19"></script>
+  <script src="js/favorites.js?v=19"></script>
+  <script src="js/live-socket.js?v=19"></script>
+  <script src="js/scheduler.js?v=19"></script>
+  <script src="js/map.js?v=19"></script>
+  <script src="js/ui.js?v=19"></script>
+  <script src="js/picker.js?v=19"></script>
+  <script src="js/app.js?v=19"></script>
 
   <script>
     if ('serviceWorker' in navigator) {
@@ -90,9 +90,9 @@
         }
         return Promise.all(promises);
       }).then(function() {
-        return navigator.serviceWorker.register('/sw.js?v=14');
+        return navigator.serviceWorker.register('/sw.js?v=19');
       }).then(function() {
-        console.log('[sw] v14 registered');
+        console.log('[sw] v19 registered');
       }).catch(function(e) {
         console.warn('[sw] Registration:', e.message);
       });

@@ -36,31 +36,20 @@ global.clearInterval = function() {};
 global.console = console;
 global.pako = { inflate: function(bytes) { return zlib.unzipSync(Buffer.from(bytes)); } };
 
-// Minimal Pusher stand-in that records subscriptions
-var fakePusher = null;
-global.Pusher = function() {
-  var self = this;
-  fakePusher = self;
-  self.subscribed = [];
-  self.handlers = {};
-  self.connection = { state: 'connected', bind: function() {} };
-  self.connect = function() { self.connection.state = 'connected'; };
-  self.disconnect = function() { self.connection.state = 'disconnected'; };
-  self.subscribe = function(name) {
-    self.subscribed.push(name);
-    return {
-      name: name,
-      bind: function(ev, cb) { self.handlers[name] = cb; },
-      unbind: function() { delete self.handlers[name]; }
-    };
-  };
-  self.unsubscribe = function(name) { self.subscribed.splice(self.subscribed.indexOf(name), 1); };
+// Stand-in for the open-data feed: tests set feedReply to bytes or an Error
+var feedReply = new Error('offline');
+var feedUrls = [];
+global.fetch = function(url) {
+  feedUrls.push(url);
+  if (feedReply instanceof Error) return Promise.reject(feedReply);
+  var copy = new Uint8Array(feedReply);
+  return Promise.resolve({ ok: true, status: 200, arrayBuffer: function() { return Promise.resolve(copy.buffer); } });
 };
 
 // ─── Load source files ───
 
 var jsDir = path.join(__dirname, '..', 'js');
-var files = ['gtfs-static.js', 'favorites.js', 'live-socket.js', 'scheduler.js', 'map.js', 'ui.js', 'app.js'];
+var files = ['gtfs-static.js', 'favorites.js', 'live-socket.js', 'scheduler.js', 'map.js', 'ui.js', 'picker.js', 'app.js'];
 
 files.forEach(function(f) {
   var code = fs.readFileSync(path.join(jsDir, f), 'utf8');
@@ -300,85 +289,173 @@ if (result3) {
 
 console.log('  (' + passed + ' passed)\n');
 
-// ─── Live feed: parsing ───
-
-console.log('=== Live feed: parsing ===\n');
-
-// Field names as returned by the kiosk server
-var rec = { dt_gps: '2026-12-19 01:35:10', latitude: 3.2307283, longitude: 101.6769833, dir: null,
-  speed: 12, angle: 90, route: 'U1710', bus_no: 'TEST1', captain_id: 'x', trip_rev_kind: '99' };
-var rec2 = Object.assign({}, rec, { bus_no: 'TEST2' });
-
-var one = R.parseVehicles(rec, 'U1710');
-assertEqual(one.length, 1, 'single record');
-assertEqual(one[0].route_id, 'U1710', 'route id set');
-assertEqual(one[0].speed, 12, 'speed parsed');
-assertEqual(one[0].captain_id, undefined, 'captain id dropped');
-assertEqual(R.parseVehicles([rec, rec2]).length, 2, 'list');
-assertEqual(R.parseVehicles({ a: rec, b: rec2 }).length, 2, 'map keyed by bus');
-assertEqual(R.parseVehicles({ route: 'U1710', count: 2, vehicles: [rec, rec2] }).length, 2, 'wrapped list');
-assertEqual(R.parseVehicles(JSON.stringify([rec, rec2])).length, 2, 'JSON string');
-var packed = zlib.gzipSync(JSON.stringify([rec, rec2])).toString('base64');
-assertEqual(R.parseVehicles(packed).length, 2, 'compressed');
-assertEqual(R.parseVehicles({ data: packed }).length, 2, 'wrapped compressed');
-assertEqual(R.parseVehicles('not data').length, 0, 'garbage ignored');
-assertEqual(R.parseVehicles(null).length, 0, 'null ignored');
-assertEqual(R.parseVehicles(Object.assign({}, rec, { latitude: 0, longitude: 0 })).length, 0, 'zero position ignored');
-
-// ─── Live feed: channels ───
-
-console.log('=== Live feed: channels ===\n');
+R.updateUI = function() {};
+R.updateBuses = function() {}; // no map in tests
 
 var sdLive = { routes: {
   'U1710': { route_id: 'U1710', short_name: '171', long_name: '' },
-  'B1000': { route_id: 'B1000', short_name: 'SUNWAY LINE', long_name: '' },
   '30000099': { route_id: '30000099', short_name: '', long_name: 'T105' }
-}, trips: {}, stops: {}, shapes: {} };
-assertEqual(R.getChannelCode('U1710', sdLive), 'U1710', 'main route');
-assertEqual(R.getChannelCode('B1000', sdLive), 'B1000', 'BRT');
-assertEqual(R.getChannelCode('30000099', sdLive), 'T1050', 'feeder route');
-assertEqual(R.getChannelCode('123', sdLive), null, 'unknown numeric route');
-
-R.updateUI = function() {};
+}, trips: { 'weekend_U1710_U171001_1': { route_id: 'U1710', direction_id: 1 } }, stops: {}, shapes: {} };
 R.state.static = sdLive;
-assertEqual(R.getLiveStatus(), 'idle', 'idle before a route is chosen');
-R.setLiveRoute('U1710');
-assertEqual(fakePusher.subscribed.join(), 'avl.route.U1710', 'subscribes to the route');
-assertEqual(R.getLiveStatus(), 'waiting', 'waiting before data');
-assertEqual(R.state.lastRefresh, null, 'no refresh time before data');
 
-fakePusher.handlers['avl.route.U1710'](rec);
-fakePusher.handlers['avl.route.U1710'](rec2);
-assertEqual(R.state.vehicles.length, 2, 'separate messages accumulate');
-fakePusher.handlers['avl.route.U1710'](rec);
-assertEqual(R.state.vehicles.length, 2, 'repeat message updates the same bus');
-assertEqual(R.getLiveStatus(), 'live', 'live with buses');
-assert(R.state.lastRefresh > 0, 'refresh time set by data');
+// ─── Open-data feed ───
 
-fakePusher.connection.state = 'unavailable';
-assertEqual(R.getLiveStatus(), 'down', 'down when disconnected');
-fakePusher.connection.state = 'connected';
+console.log('=== Open-data feed ===\n');
 
-R.pruneStaleVehicles(Date.now() + 2 * 60 * 1000);
-assertEqual(R.state.vehicles.length, 2, 'kept after 2 minutes');
-R.pruneStaleVehicles(Date.now() + 4 * 60 * 1000);
-assertEqual(R.state.vehicles.length, 0, 'dropped after 3 minutes');
+function varint(n) {
+  var out = [];
+  while (n > 127) { out.push((n % 128) | 128); n = Math.floor(n / 128); }
+  return Buffer.from(out.concat(n));
+}
+function num(field, n) { return Buffer.concat([varint(field * 8), varint(n)]); }
+function float(field, n) { var b = Buffer.alloc(4); b.writeFloatLE(n); return Buffer.concat([varint(field * 8 + 5), b]); }
+function bytes(field, b) { b = Buffer.from(b); return Buffer.concat([varint(field * 8 + 2), varint(b.length), b]); }
+function entity(bus, route, ageSeconds, lat) {
+  return bytes(2, Buffer.concat([bytes(1, bus), bytes(4, Buffer.concat([
+    bytes(1, bytes(5, route)),
+    bytes(2, Buffer.concat([float(1, lat || 3.1), float(2, 101.6), float(3, 90), float(5, 31.3)])),
+    num(5, Math.round(Date.now() / 1000) - ageSeconds),
+    bytes(8, Buffer.concat([bytes(1, bus), bytes(3, bus)]))
+  ]))]));
+}
+function feed() {
+  return Buffer.concat([bytes(1, bytes(1, '2.0'))].concat(Array.prototype.slice.call(arguments)));
+}
 
-fakePusher.handlers['avl.route.U1710'](rec);
-R.setLiveRoute('30000099');
-assertEqual(fakePusher.subscribed.join(), 'avl.route.T1050', 'switching leaves the old channel');
-assertEqual(R.state.vehicles.length, 0, 'switching clears old buses');
-fakePusher.handlers['avl.route.T1050'](Object.assign({}, rec, { route: 'T1050' }));
-assertEqual(R.state.vehicles[0].route_id, '30000099', 'feeder bus gets our route id');
-R.setLiveRoute(null);
-assertEqual(fakePusher.subscribed.length, 0, 'clearing the route unsubscribes');
+var decoded = R.decodeFeed(new Uint8Array(feed(entity('ABC1', 'U1710', 40))));
+assertEqual(decoded.length, 1, 'decodes an entity');
+assertEqual(decoded[0].bus_no, 'ABC1', 'plate decoded');
+assertEqual(decoded[0].route, 'U1710', 'route decoded');
+assert(Math.abs(decoded[0].lat - 3.1) < 1e-5 && Math.abs(decoded[0].lng - 101.6) < 1e-4, 'position decoded');
+assert(Math.abs(Date.now() - decoded[0].ts - 40000) < 2000, 'timestamp decoded');
+assertEqual(R.decodeFeed(new Uint8Array(feed())).length, 0, 'feed without buses is valid');
+var threw = false;
+try { R.decodeFeed(new Uint8Array(Buffer.from('<html>blocked</html>'))); } catch (e) { threw = true; }
+assert(threw, 'non-feed response rejected');
 
-console.log('  (' + passed + ' passed)\n');
+sdLive.routes['30000186'] = { route_id: '30000186', short_name: '', long_name: 'T155' };
+var both = R.decodeFeed(new Uint8Array(feed(entity('A', 'T155 Inbound', 10), entity('B', 'T155 Outbound', 10), entity('C', 'T105', 10))));
+assertEqual(R.feedVehicles(both, '30000186', sdLive).length, 2, 'both directions of T155 match');
+assertEqual(R.feedVehicles(both, '30000099', sdLive).length, 1, 'feeder matched by name');
+
+// ETA allows for the age of a moving bus's position
+var etaBus = { route_id: 'R1', lat: 3.0060, lng: 101.0000, speed: 30, vehicle_label: 'X' };
+function etaWithAge(ms) {
+  var r = R.getNextStop('R1', 'C', [Object.assign({ ts: Date.now() - ms }, etaBus)], sd4);
+  return r.arrivalSeconds;
+}
+var ageEffect = etaWithAge(0) - etaWithAge(60000);
+assert(Math.abs(ageEffect - 60) <= 2, 'ETA is 60s sooner for a 60s old position');
+
+// ─── Two-way routes ───
+
+console.log('=== Two-way routes ===\n');
+
+function times(ids) { return ids.map(function(id, i) { return { stop_id: id, arrival_seconds: i * 300, sequence: i }; }); }
+var north = [];
+for (var step = 0; step <= 20; step++) north.push({ lat: 3 + step / 1000, lng: 101 });
+var sdTwo = {
+  routes: { 'R1': { route_id: 'R1', short_name: 'R1' } },
+  trips: {
+    'up': { route_id: 'R1', shape_id: 'n', direction_id: 0, stop_times: times(['S', 'UP', 'N']) },
+    'down': { route_id: 'R1', shape_id: 's', direction_id: 1, stop_times: times(['N', 'DOWN', 'S']) },
+    'downExtra': { route_id: 'R1', shape_id: 's', direction_id: 1, stop_times: times(['N', 'EXTRA', 'DOWN', 'S']) }
+  },
+  shapes: { n: north, s: north.slice().reverse() },
+  stops: {
+    S: { name: 'South', lat: 3.00, lon: 101 }, N: { name: 'North', lat: 3.02, lon: 101 },
+    UP: { name: 'Up', lat: 3.01, lon: 101 }, DOWN: { name: 'Down', lat: 3.01, lon: 101 },
+    EXTRA: { name: 'Extra', lat: 3.015, lon: 101 }
+  }
+};
+assertEqual(R.getRoutePaths('R1', sdTwo).length, 2, 'one path per direction');
+assertEqual(R.getStopGroups('R1', sdTwo).map(function(g) {
+  return g.towards + ':' + g.stops.map(function(s) { return s.stop_id; }).join();
+}).join(' '), 'North:S,UP South:N,EXTRA,DOWN', 'all stops grouped once, in order, under a boardable direction');
+function liveFor(stop, direction) {
+  var r = R.getNextStop('R1', stop, [{ route_id: 'R1', lat: 3.005, lng: 101, speed: 30, direction_id: direction, vehicle_label: 'B' }], sdTwo);
+  return !r.isProjected;
+}
+assert(liveFor('UP', 0), 'bus heading to the stop counts');
+assert(!liveFor('UP', 1), 'bus on the same road going the other way does not');
+assert(!liveFor('UP', null), 'bus of unknown direction does not');
+
+var dirs = R.feedVehicles(both, '30000186', sdLive).map(function(v) { return v.direction_id; });
+assertEqual(dirs.join(), '1,0', 'T155 direction from its name');
+var known = { bus_no: 'K', route: 'U1710', trip_id: 'weekend_U1710_U171001_1', lat: 3, lng: 101, bearing: 0, speed: 0, ts: Date.now() };
+assertEqual(R.feedVehicles([known], 'U1710', sdLive)[0].direction_id, 1, 'direction from the scheduled trip');
+assertEqual(R.feedVehicles([Object.assign({}, known, { trip_id: 'x' })], 'U1710', sdLive)[0].direction_id, null, 'unknown trip has no direction');
+
+// ─── Dropdown search ───
+
+console.log('=== Dropdown search ===\n');
+
+function search(items, query) {
+  return R.filterPickerItems(items, query).map(function(i) { return i.value; }).join();
+}
+var routeItems = [['', 'Select a bus route'], ['a', 'T417'], ['b', '170 \u00B7 Hab A ~ Lebuh Ampang'], ['c', '171 \u00B7 Hab Wira Damai ~ Lebuh Ampang']]
+  .map(function(r) { return { value: r[0], text: r[1], group: '' }; });
+assertEqual(search(routeItems, ' '), ',a,b,c', 'blank search lists everything');
+assertEqual(search(routeItems, '17'), 'b,c,a', 'matches at the start come first');
+assertEqual(search(routeItems, 'ampang WIRA'), 'c', 'words match in any order and case');
+assertEqual(search(routeItems, 'select'), '', 'placeholder is not a result');
+assertEqual(search([{ value: '1', text: 'OPP SENTUL', group: 'N' }, { value: '2', text: 'SENTUL', group: 'S' }], 'sentul'), '1,2', 'stops stay in travel order');
+
+function ids() { return R.state.vehicles.map(function(v) { return v.id; }).join(); }
+
+function asyncTests() {
+  assertEqual(R.getLiveStatus(), 'idle', 'idle before a route is chosen');
+  R.setLiveRoute('U1710');
+  assertEqual(R.getLiveStatus(), 'waiting', 'waiting before the first reply');
+  assertEqual(R.state.lastRefresh, null, 'no refresh time before data');
+
+  return R.pollLiveFeed().then(function() {
+    assertEqual(R.getLiveStatus(), 'down', 'down when the feed fails');
+
+    feedReply = feed();
+    return R.pollLiveFeed();
+  }).then(function() {
+    assert(/category=rapid-bus-kl$/.test(feedUrls[feedUrls.length - 1]), 'main feed requested');
+    assertEqual(R.getLiveStatus(), 'limited', 'main route without buses is limited, not offline');
+
+    feedReply = feed(entity('FEED1', 'T105', 20), entity('OLD', 'T105', 600), entity('FUTURE', 'T105', -9999999),
+      entity('OTHER', 'T999', 10));
+    R.setLiveRoute('30000099');
+    return R.pollLiveFeed();
+  }).then(function() {
+    assert(/category=rapid-bus-mrtfeeder$/.test(feedUrls[feedUrls.length - 1]), 'feeder feed requested');
+    assertEqual(ids(), 'FEED1', 'old, future and other-route buses excluded');
+    assertEqual(R.getLiveStatus(), 'live', 'feeder with buses is live');
+    assert(Math.abs(Date.now() - R.state.lastRefresh - 20000) < 2000, 'refresh time is the GPS time');
+
+    R.pruneStaleVehicles(Date.now() + 2 * 60 * 1000);
+    assertEqual(ids(), 'FEED1', 'kept after 2 minutes');
+    R.pruneStaleVehicles(Date.now() + 4 * 60 * 1000);
+    assertEqual(ids(), '', 'dropped after 3 minutes');
+    assertEqual(R.getLiveStatus(), 'empty', 'feeder without buses is empty');
+
+    feedReply = feed(entity('MAIN1', 'U1710', 40));
+    R.setLiveRoute('U1710');
+    return R.pollLiveFeed();
+  }).then(function() {
+    assertEqual(ids(), 'MAIN1', 'switching route replaces the buses');
+    assertEqual(R.getLiveStatus(), 'limited', 'main route with buses is limited');
+
+    // A reply for a route the user has already left must be ignored
+    R.setLiveRoute('30000099');
+    var late = R.pollLiveFeed();
+    R.setLiveRoute(null);
+    return late;
+  }).then(function() {
+    assertEqual(ids(), '', 'late reply ignored');
+  });
+}
 
 // ─── Results ───
 
-console.log('=== Summary ===');
-console.log('Passed: ' + passed);
-console.log('Failed: ' + failed);
-
-if (failed > 0) process.exit(1);
+asyncTests().catch(function(e) { failed++; console.error('  FAIL: ' + e.stack); }).then(function() {
+  console.log('=== Summary ===');
+  console.log('Passed: ' + passed);
+  console.log('Failed: ' + failed);
+  process.exit(failed > 0 ? 1 : 0);
+});

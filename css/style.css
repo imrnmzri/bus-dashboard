@@ -265,8 +265,13 @@ main {
   box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18), var(--shadow-glass);
 }
 
-.select-pill select {
+.picker-button {
   width: 100%;
+  font-family: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 10px 30px 10px 14px;
   background: transparent;
   color: var(--text-primary);
@@ -282,16 +287,66 @@ main {
   outline: none;
 }
 
-.select-pill select:disabled {
+.picker-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.select-pill select option {
-  color: var(--text-primary);
-  background: #0f172a;
-  font-weight: 400;
+/* Searchable list opened by a pill */
+.picker-panel {
+  position: absolute;
+  top: 98px;
+  left: 10px;
+  right: 10px;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-glass);
 }
+.picker-panel[hidden] { display: none; }
+
+.picker-search {
+  flex-shrink: 0;
+  margin: 10px;
+  padding: 10px 14px;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 16px; /* smaller makes iPhones zoom in */
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.picker-search:focus { border-color: var(--border-active); }
+.picker-search::placeholder { color: var(--text-secondary); }
+
+.picker-list {
+  color-scheme: dark; /* dark scrollbar */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 6px 6px;
+}
+.picker-group {
+  padding: 10px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.picker-option {
+  padding: 11px 10px;
+  font-size: 14px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.picker-option.active { background: rgba(255, 255, 255, 0.08); }
+.picker-option[aria-selected="true"] { color: var(--route-color); font-weight: 600; }
+.picker-empty { padding: 14px 10px; font-size: 14px; color: var(--text-secondary); }
 
 /* ─── Bottom bar — glass panel ─── */
 
@@ -381,7 +436,9 @@ main {
   color: var(--status-live);
 }
 
+#bus-count[href] { text-decoration: underline; }
 #bus-count {
+  text-decoration: none;
   font-size: 10px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -545,7 +602,7 @@ main {
 
 @media (max-width: 380px) {
   header h1 { font-size: 14px; }
-  .select-pill select { font-size: 12px; padding: 8px 26px 8px 12px; }
+  .picker-button { font-size: 12px; padding: 8px 26px 8px 12px; }
   #bottom-bar { padding: 10px 12px max(14px, env(safe-area-inset-bottom)); }
 }
 

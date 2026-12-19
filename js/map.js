@@ -32,26 +32,32 @@
     console.log('[map] Ready');
   }
 
-  function drawRoute(shapePoints) {
+  // Draw every path of a route. Paths not in activePaths are dimmed.
+  function drawRoute(paths, activePaths) {
     routeLayer.clearLayers();
-    if (!shapePoints || shapePoints.length < 2) return;
 
-    var latlngs = [];
-    for (var i = 0; i < shapePoints.length; i++) {
-      latlngs.push([shapePoints[i].lat, shapePoints[i].lng]);
-    }
+    var drawable = (paths || []).filter(function(p) { return p.shape; });
+    function isActive(p) { return !activePaths || activePaths.length === 0 || activePaths.indexOf(p) !== -1; }
+    // Dimmed paths first, so the active one stays on top where they overlap
+    drawable.sort(function(a, b) { return isActive(a) - isActive(b); });
 
-    var line = L.polyline(latlngs, {
-      color: '#60a5fa',
-      weight: 5,
-      opacity: 1,
-      smoothFactor: 1,
-      lineCap: 'round',
-      lineJoin: 'round'
-    }).addTo(routeLayer);
+    drawable.forEach(function(p) {
+      var opacity = isActive(p) ? 1 : 0.35;
+      var latlngs = p.shape.map(function(pt) { return [pt.lat, pt.lng]; });
 
-    L.circleMarker(latlngs[0], { radius: 5, color: '#60a5fa', fillColor: '#60a5fa', fillOpacity: 0.9, weight: 0 }).addTo(routeLayer);
-    L.circleMarker(latlngs[latlngs.length - 1], { radius: 5, color: '#60a5fa', fillColor: '#60a5fa', fillOpacity: 0.9, weight: 0 }).addTo(routeLayer);
+      L.polyline(latlngs, {
+        color: '#60a5fa',
+        weight: 5,
+        opacity: opacity,
+        smoothFactor: 1,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(routeLayer);
+
+      [latlngs[0], latlngs[latlngs.length - 1]].forEach(function(end) {
+        L.circleMarker(end, { radius: 5, color: '#60a5fa', fillColor: '#60a5fa', fillOpacity: 0.9 * opacity, weight: 0 }).addTo(routeLayer);
+      });
+    });
   }
 
   function clearRoute() {
