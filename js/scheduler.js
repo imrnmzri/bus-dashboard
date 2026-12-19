@@ -1,14 +1,6 @@
 (function() {
   'use strict';
 
-  function resolveRouteId(vehicleRouteId, staticData) {
-    if (!vehicleRouteId || !staticData || !staticData.routes) return null;
-    if (staticData.routes[vehicleRouteId]) return vehicleRouteId;
-    var idx = staticData._nameIndex || {};
-    if (idx[vehicleRouteId]) return idx[vehicleRouteId];
-    return null;
-  }
-
   function secondsToDisplay(totalSeconds) {
     var secs = totalSeconds % 86400;
     var h = Math.floor(secs / 3600);
@@ -562,8 +554,7 @@
     var routeBusCount = 0;
     if (vehicles && vehicles.length > 0) {
       for (var i = 0; i < vehicles.length; i++) {
-        var vr = resolveRouteId(vehicles[i].route_id, staticData);
-        if (vr === selectedRouteId) routeBusCount++;
+        if (vehicles[i].route_id === selectedRouteId) routeBusCount++;
       }
     }
 

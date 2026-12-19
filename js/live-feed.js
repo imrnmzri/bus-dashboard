@@ -139,17 +139,14 @@
     }).map(function(r) {
       return {
         id: busKey(r.bus_no),
-        bus_no: r.bus_no,
         route_id: forRouteId,
-        route_name: r.route,
         direction_id: feedDirection(r, staticData),
         lat: r.lat, lng: r.lng,
         bearing: Math.round(r.bearing),
         speed: Math.round(r.speed),
         gps_time: formatGpsTime(r.ts),
         ts: r.ts,
-        vehicle_label: r.bus_no,
-        trip_status: ''
+        vehicle_label: r.bus_no
       };
     });
   }

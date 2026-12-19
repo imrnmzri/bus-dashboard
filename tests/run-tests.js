@@ -20,7 +20,6 @@ global.document = {
   createElement: function() { return {}; },
   hidden: false
 };
-global.navigator = { serviceWorker: undefined };
 global.localStorage = {
   _data: {},
   getItem: function(k) { return this._data[k] || null; },
@@ -49,7 +48,7 @@ global.fetch = function(url) {
 // ─── Load source files ───
 
 var jsDir = path.join(__dirname, '..', 'js');
-var files = ['gtfs-static.js', 'favorites.js', 'live-socket.js', 'scheduler.js', 'map.js', 'ui.js', 'picker.js', 'app.js'];
+var files = ['gtfs-static.js', 'favorites.js', 'live-feed.js', 'scheduler.js', 'map.js', 'ui.js', 'picker.js', 'app.js'];
 
 files.forEach(function(f) {
   var code = fs.readFileSync(path.join(jsDir, f), 'utf8');
@@ -254,8 +253,7 @@ var sd4 = {
     'B': { name: 'Midpoint', lat: 3.0100, lon: 101.0000 },
     'C': { name: 'End', lat: 3.0200, lon: 101.0000 }
   },
-  routes: { 'R1': { route_id: 'R1', short_name: 'R1' } },
-  _nameIndex: { 'R1': 'R1' }
+  routes: { 'R1': { route_id: 'R1', short_name: 'R1' } }
 };
 
 // Scenario 1: moving bus + idle bus at terminal → idle bus should be ignored

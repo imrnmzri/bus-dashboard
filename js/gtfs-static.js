@@ -2,23 +2,8 @@
   'use strict';
 
   var DATA_URL = 'data/static.json.gz';
-  var CACHE_KEY = 'rapidkl-static-v9';
-  var CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 
   function loadStaticData() {
-    // Try localStorage first
-    try {
-      var raw = localStorage.getItem(CACHE_KEY);
-      if (raw) {
-        var cached = JSON.parse(raw);
-        if (cached.t && (Date.now() - cached.t) < CACHE_MS) {
-          console.log('[static] LocalStorage cache hit (' + Math.round((Date.now() - cached.t) / 3600000) + 'h old)');
-          return Promise.resolve(cached.d);
-        }
-      }
-    } catch (e) {}
-
-    console.log('[static] Fetching data/static.json.gz...');
     return fetch(DATA_URL).then(function(resp) {
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.arrayBuffer();
@@ -77,16 +62,10 @@
         }
       }
 
-      var expanded = { routes: routes, stops: stops, trips: trips, shapes: shapes, frequencies: frequencies, calendar: data.C, calendarDates: data.CD, _nameIndex: data.I };
-
-      // Cache in localStorage
-      try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), d: expanded }));
-      } catch (e) {
-        console.warn('[static] localStorage full, skipping cache');
-      }
-
-      return expanded;
+      return {
+        routes: routes, stops: stops, trips: trips, shapes: shapes,
+        frequencies: frequencies, calendar: data.C, calendarDates: data.CD
+      };
     });
   }
 

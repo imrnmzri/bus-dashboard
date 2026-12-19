@@ -6,44 +6,9 @@
   var busLayer = null;
   var stopLayer = null;
   var currentStops = [];
-  var currentSelectedStopId = null;
 
   // Pale, minimal background so the route and buses stand out
   var MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
-
-  function hasWebGL() {
-    try {
-      var canvas = document.createElement('canvas');
-      return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
-    } catch (e) { return false; }
-  }
-
-  function addBackground() {
-    if (!L.maplibreGL || !hasWebGL()) { addFallbackBackground(); return; }
-
-    var layer = L.maplibreGL({ style: MAP_STYLE }).addTo(map);
-    var gl = layer.getMaplibreMap();
-    var styleLoaded = false;
-    gl.once('style.load', function() { styleLoaded = true; });
-    gl.on('error', function(e) {
-      // Once the style is in, errors are single tiles that can be retried
-      if (styleLoaded || !map.hasLayer(layer)) return;
-      console.warn('[map] Minimal map unavailable:', e.error && e.error.message);
-      // Let the library finish reporting the error before removing it
-      setTimeout(function() {
-        if (!map.hasLayer(layer)) return;
-        map.removeLayer(layer);
-        addFallbackBackground();
-      }, 0);
-    });
-  }
-
-  function addFallbackBackground() {
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).addTo(map);
-  }
 
   function initMap() {
     if (map) return;
@@ -58,7 +23,7 @@
     L.control.zoom({ position: 'bottomright' }).addTo(map);
     map.attributionControl = L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
 
-    addBackground();
+    L.maplibreGL({ style: MAP_STYLE }).addTo(map);
 
     // The route line sits in its own layer, always below the stops
     map.createPane('route').style.zIndex = 390;
@@ -105,86 +70,42 @@
     routeLayer.clearLayers();
     stopLayer.clearLayers();
     currentStops = [];
-    currentSelectedStopId = null;
     map.setView([3.139, 101.6869], 13);
   }
 
-  function drawStops(stops, selectedStopId) {
+  function drawStopMarkers(selectedStopId) {
     stopLayer.clearLayers();
-    currentStops = stops || [];
-    currentSelectedStopId = selectedStopId || null;
-
-    if (!stops || stops.length === 0) return;
-
-    for (var i = 0; i < stops.length; i++) {
-      var s = stops[i];
-      if (!s.lat || !s.lon) continue;
-
-      var isSelected = selectedStopId && s.stop_id === selectedStopId;
-
-      var marker = L.circleMarker([s.lat, s.lon], {
+    currentStops.forEach(function(s) {
+      var isSelected = s.stop_id === selectedStopId;
+      L.circleMarker([s.lat, s.lon], {
         radius: isSelected ? 7 : 3.5,
         fillColor: isSelected ? '#2563eb' : 'white',
         color: isSelected ? 'white' : '#2563eb',
         weight: isSelected ? 2 : 1.5,
-        fillOpacity: 1,
-        opacity: 1,
-        zIndexOffset: isSelected ? 500 : 100
-      });
-
-      marker.bindTooltip(s.name || s.stop_id, {
-        direction: 'top',
-        offset: [0, -4],
-        className: 'bus-tooltip'
-      });
-
-      marker.addTo(stopLayer);
-    }
-
-    if (!selectedStopId && stops.length > 0) {
-      var bounds = L.latLngBounds();
-      for (var k = 0; k < stops.length; k++) {
-        if (stops[k].lat && stops[k].lon) bounds.extend([stops[k].lat, stops[k].lon]);
-      }
-      if (bounds.isValid()) map.fitBounds(bounds, { padding: [20, 20], maxZoom: 17 });
-    }
-  }
-
-  function highlightStop(stopId) {
-    if (!currentStops.length) return;
-
-    currentSelectedStopId = stopId || null;
-    stopLayer.clearLayers();
-
-    for (var i = 0; i < currentStops.length; i++) {
-      var s = currentStops[i];
-      if (!s.lat || !s.lon) continue;
-
-      var isSelected = stopId && s.stop_id === stopId;
-
-      var marker = L.circleMarker([s.lat, s.lon], {
-        radius: isSelected ? 7 : 3.5,
-        fillColor: isSelected ? '#2563eb' : 'white',
-        color: isSelected ? 'white' : '#2563eb',
-        weight: isSelected ? 2 : 1.5,
-        fillOpacity: 1,
-        opacity: 1,
-        zIndexOffset: isSelected ? 500 : 100
-      });
-
-      marker.bindTooltip(s.name || s.stop_id, {
+        fillOpacity: 1
+      }).bindTooltip(s.name, {
         direction: 'top',
         offset: [0, -4],
         permanent: isSelected,
         className: 'bus-tooltip'
-      });
+      }).addTo(stopLayer);
+    });
+  }
 
-      marker.addTo(stopLayer);
-
-      if (isSelected) {
-        map.setView([s.lat, s.lon], 16, { animate: true, duration: 0.5 });
-      }
+  // Show a route's stops, and move the map to the selected one or fit them all
+  function drawStops(stops, selectedStopId) {
+    currentStops = stops;
+    highlightStop(selectedStopId);
+    if (!selectedStopId && stops.length > 0) {
+      map.fitBounds(stops.map(function(s) { return [s.lat, s.lon]; }), { padding: [20, 20], maxZoom: 17 });
     }
+  }
+
+  // Mark one of the drawn stops as selected and move the map to it
+  function highlightStop(stopId) {
+    drawStopMarkers(stopId);
+    var stop = currentStops.find(function(s) { return s.stop_id === stopId; });
+    if (stop) map.setView([stop.lat, stop.lon], 16, { animate: true, duration: 0.5 });
   }
 
   function updateBuses(vehicles, selectedRouteId) {
@@ -214,7 +135,7 @@
         '</svg></div>';
 
       var popupContent = '<div class="bus-popup">' +
-        '<strong>' + (v.vehicle_label || v.bus_no || '') + '</strong>' +
+        '<strong>' + v.vehicle_label + '</strong>' +
         '<br>GPS: ' + (v.gps_time || '--') +
         '<br>Speed: ' + (v.speed || 0) + ' km/h' +
         '</div>';

@@ -161,8 +161,8 @@ header h1 {
 .fav-pill:active { transform: scale(0.96); }
 
 .fav-pill.active {
-  border-color: var(--border-active);
-  background: rgba(96, 165, 250, 0.14);
+  border-color: var(--route-color);
+  background: #1e3a5f;
 }
 
 .fav-pill .fav-route { color: var(--text-primary); }

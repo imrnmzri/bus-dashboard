@@ -25,9 +25,7 @@
    *
    * @typedef {{
    *   id: string,
-   *   bus_no: string,
    *   route_id: string|null,
-   *   route_name: string,
    *   direction_id: number|null,
    *   lat: number,
    *   lng: number,
@@ -35,8 +33,7 @@
    *   speed: number,
    *   gps_time: string,
    *   ts: number,
-   *   vehicle_label: string,
-   *   trip_status: string
+   *   vehicle_label: string
    * }} Vehicle
    *
    * @typedef {{
@@ -44,14 +41,12 @@
    *     routes: Object<string, Route>,
    *     stops: Object<string, Stop>,
    *     trips: Object<string, Trip>,
-   *     shapes: Object<string, Array<{{ lat: number, lng: number, seq: number }}>>,
-   *     _nameIndex: Object<string, string>
+   *     shapes: Object<string, Array<{{ lat: number, lng: number, seq: number }}>>
    *   }}|null,
    *   vehicles: Array<Vehicle>,
    *   selectedRouteId: string|null,
    *   selectedStopId: string|null,
-   *   lastRefresh: number|null,
-   *   errorCount: number
+   *   lastRefresh: number|null
    * }} AppState
    */
 
@@ -61,8 +56,7 @@
     vehicles: [],
     selectedRouteId: null,
     selectedStopId: null,
-    lastRefresh: null,
-    errorCount: 0
+    lastRefresh: null
   };
 
   var listeners = {};
@@ -135,7 +129,7 @@
         RapidKL.Favorites.setLast(val, null);
         renderFavorites();
         var sc = val ? getStopsWithCoords(val) : [];
-        RapidKL.drawStops(sc, null);
+        RapidKL.drawStops(sc);
         RapidKL.updateUI();
       }
     });
@@ -180,7 +174,6 @@
           RapidKL.Favorites.setLast(routeId, stopId);
           renderFavorites();
           RapidKL.drawStops(sc, stopId);
-          RapidKL.highlightStop(stopId);
           RapidKL.updateUI();
           emit('route-changed', routeId);
         }, 100);
@@ -188,7 +181,7 @@
         state.selectedStopId = null;
         RapidKL.Favorites.setLast(routeId, null);
         renderFavorites();
-        RapidKL.drawStops(sc, null);
+        RapidKL.drawStops(sc);
         RapidKL.updateUI();
         emit('route-changed', routeId);
       }
@@ -295,43 +288,7 @@
     );
   }
 
-  function resolveVehicleRoutes() {
-    var vehicles = state.vehicles;
-    var st = state.static;
-    if (!vehicles || !st || !st.routes) return;
-
-    var nameIdx = st._nameIndex;
-    if (!nameIdx) {
-      nameIdx = {};
-      for (var rid in st.routes) {
-        var r = st.routes[rid];
-        nameIdx[rid] = rid;
-        if (r.short_name) { nameIdx[r.short_name] = rid; nameIdx[r.short_name.toUpperCase()] = rid; }
-        if (r.long_name) { nameIdx[r.long_name] = rid; nameIdx[r.long_name.toUpperCase()] = rid; }
-      }
-      st._nameIndex = nameIdx;
-    }
-
-    for (var i = 0; i < vehicles.length; i++) {
-      var v = vehicles[i];
-      if (v._resolved) continue;
-      var rid = v.route_id;
-      if (!rid) { v._resolved = true; continue; }
-      if (st.routes[rid]) { v._resolved = true; continue; }
-      var via = nameIdx[rid] || nameIdx[rid.toUpperCase()];
-      if (via && st.routes[via]) { v.route_id = via; v._resolved = true; continue; }
-      if (rid.length > 1 && /[0-9]$/.test(rid)) {
-        var stripped = rid.slice(0, -1);
-        if (st.routes[stripped]) { v.route_id = stripped; v._resolved = true; continue; }
-        var via2 = nameIdx[stripped] || nameIdx[stripped.toUpperCase()];
-        if (via2 && st.routes[via2]) { v.route_id = via2; v._resolved = true; continue; }
-      }
-      v._resolved = true;
-    }
-  }
-
   function refreshAll() {
-    resolveVehicleRoutes();
     RapidKL.updateBuses(state.vehicles, state.selectedRouteId);
     RapidKL.updateUI();
   }
@@ -340,7 +297,7 @@
 
   function init() {
     try {
-      console.log('[app] v20');
+      console.log('[app] v21');
       RapidKL.showLoading(true, 'Loading data...');
       updateRefreshBadge();
       setInterval(updateRefreshBadge, 1000);
@@ -376,7 +333,6 @@
         restoreLastUsed();
 
         RapidKL.startUI();
-        emit('ready', state);
       }).catch(function(err) {
         clearTimeout(loadTimeout);
         RapidKL.showLoading(false);

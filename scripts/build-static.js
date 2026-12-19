@@ -131,14 +131,6 @@ function merge(all) {
     });
   });
 
-  // Name index
-  var nameIndex = {};
-  for (var rid in routes) {
-    nameIndex[rid] = rid;
-    if (routes[rid].sn) { nameIndex[routes[rid].sn] = rid; nameIndex[routes[rid].sn.toUpperCase()] = rid; }
-    if (routes[rid].ln) { nameIndex[routes[rid].ln] = rid; nameIndex[routes[rid].ln.toUpperCase()] = rid; }
-  }
-
   console.log('Merged: ' + Object.keys(routes).length + ' routes, ' + Object.keys(stops).length + ' stops, ' + Object.keys(trips).length + ' trips, ' + Object.keys(shapes).length + ' shapes, ' + freqCount + ' frequencies on ' + Object.keys(freqByRoute).length + ' routes');
 
   // Calendar — weekly schedule per service_id
@@ -171,7 +163,7 @@ function merge(all) {
 
   console.log('  Calendar: ' + Object.keys(calendar).length + ' services, ' + Object.keys(calDates).length + ' with exceptions');
 
-  return { R: routes, S: stops, T: trips, H: shapes, F: freqByRoute, I: nameIndex, C: calendar, CD: calDates };
+  return { R: routes, S: stops, T: trips, H: shapes, F: freqByRoute, C: calendar, CD: calDates };
 }
 
 async function main() {
