@@ -85,7 +85,7 @@ On main (non-feeder) routes the open feed leaves out many buses, so the bus coun
 Schedules are cached on your phone and work offline. Live bus positions and the map tiles need a connection.
 
 **Where does the data come from?**
-Live bus positions come from Malaysia's open GTFS-Realtime feed. Routes, stops, and timetables come from Malaysia's Open API GTFS data. The map uses OpenStreetMap tiles — no API key required.
+Live bus positions come from Malaysia's open GTFS-Realtime feed. Routes, stops, and timetables come from Malaysia's Open API GTFS data. The map is [OpenFreeMap](https://openfreemap.org)'s minimal Positron style, drawn from OpenStreetMap data — no API key required.
 
 **Who made this?**
 A bus rider who got tired of guessing whether to run for the stop or wait for the next one.

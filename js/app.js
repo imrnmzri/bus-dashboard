@@ -340,7 +340,7 @@
 
   function init() {
     try {
-      console.log('[app] v19');
+      console.log('[app] v20');
       RapidKL.showLoading(true, 'Loading data...');
       updateRefreshBadge();
       setInterval(updateRefreshBadge, 1000);

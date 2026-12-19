@@ -1,18 +1,18 @@
-var CACHE = 'rapidkl-v19';
+var CACHE = 'rapidkl-v20';
 
 // Assets to pre-cache on install
 var PRECACHE = [
   '/',
   '/index.html',
-  '/css/style.css?v=19',
-  '/js/app.js?v=19',
-  '/js/gtfs-static.js?v=19',
-  '/js/favorites.js?v=19',
-  '/js/live-socket.js?v=19',
-  '/js/scheduler.js?v=19',
-  '/js/map.js?v=19',
-  '/js/ui.js?v=19',
-  '/js/picker.js?v=19',
+  '/css/style.css?v=20',
+  '/js/app.js?v=20',
+  '/js/gtfs-static.js?v=20',
+  '/js/favorites.js?v=20',
+  '/js/live-socket.js?v=20',
+  '/js/scheduler.js?v=20',
+  '/js/map.js?v=20',
+  '/js/ui.js?v=20',
+  '/js/picker.js?v=20',
   '/assets/icon-180.png',
   '/assets/icon-192.png',
   '/assets/icon-512.png',

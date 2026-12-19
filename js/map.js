@@ -8,22 +8,61 @@
   var currentStops = [];
   var currentSelectedStopId = null;
 
+  // Pale, minimal background so the route and buses stand out
+  var MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+
+  function hasWebGL() {
+    try {
+      var canvas = document.createElement('canvas');
+      return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    } catch (e) { return false; }
+  }
+
+  function addBackground() {
+    if (!L.maplibreGL || !hasWebGL()) { addFallbackBackground(); return; }
+
+    var layer = L.maplibreGL({ style: MAP_STYLE }).addTo(map);
+    var gl = layer.getMaplibreMap();
+    var styleLoaded = false;
+    gl.once('style.load', function() { styleLoaded = true; });
+    gl.on('error', function(e) {
+      // Once the style is in, errors are single tiles that can be retried
+      if (styleLoaded || !map.hasLayer(layer)) return;
+      console.warn('[map] Minimal map unavailable:', e.error && e.error.message);
+      // Let the library finish reporting the error before removing it
+      setTimeout(function() {
+        if (!map.hasLayer(layer)) return;
+        map.removeLayer(layer);
+        addFallbackBackground();
+      }, 0);
+    });
+  }
+
+  function addFallbackBackground() {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+  }
+
   function initMap() {
     if (map) return;
 
     map = L.map('map', {
       zoomControl: false,
       attributionControl: false,
-      preferCanvas: true
+      preferCanvas: true,
+      maxZoom: 19
     }).setView([3.139, 101.6869], 13);
 
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).addTo(map);
-
     L.control.zoom({ position: 'bottomright' }).addTo(map);
-    L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
+    map.attributionControl = L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
+
+    addBackground();
+
+    // The route line sits in its own layer, always below the stops
+    map.createPane('route').style.zIndex = 390;
+    map.getPane('route').style.pointerEvents = 'none';
 
     routeLayer = L.layerGroup().addTo(map);
     busLayer = L.layerGroup().addTo(map);
@@ -46,6 +85,8 @@
       var latlngs = p.shape.map(function(pt) { return [pt.lat, pt.lng]; });
 
       L.polyline(latlngs, {
+        pane: 'route',
+        interactive: false,
         color: '#60a5fa',
         weight: 5,
         opacity: opacity,
@@ -55,7 +96,7 @@
       }).addTo(routeLayer);
 
       [latlngs[0], latlngs[latlngs.length - 1]].forEach(function(end) {
-        L.circleMarker(end, { radius: 5, color: '#60a5fa', fillColor: '#60a5fa', fillOpacity: 0.9 * opacity, weight: 0 }).addTo(routeLayer);
+        L.circleMarker(end, { pane: 'route', interactive: false, radius: 5, color: '#60a5fa', fillColor: '#60a5fa', fillOpacity: 0.9 * opacity, weight: 0 }).addTo(routeLayer);
       });
     });
   }
@@ -82,10 +123,10 @@
       var isSelected = selectedStopId && s.stop_id === selectedStopId;
 
       var marker = L.circleMarker([s.lat, s.lon], {
-        radius: isSelected ? 6 : 4,
-        fillColor: isSelected ? '#60a5fa' : '#94a3b8',
-        color: 'white',
-        weight: 1.5,
+        radius: isSelected ? 7 : 3.5,
+        fillColor: isSelected ? '#2563eb' : 'white',
+        color: isSelected ? 'white' : '#2563eb',
+        weight: isSelected ? 2 : 1.5,
         fillOpacity: 1,
         opacity: 1,
         zIndexOffset: isSelected ? 500 : 100
@@ -122,10 +163,10 @@
       var isSelected = stopId && s.stop_id === stopId;
 
       var marker = L.circleMarker([s.lat, s.lon], {
-        radius: isSelected ? 6 : 4,
-        fillColor: isSelected ? '#60a5fa' : '#94a3b8',
-        color: 'white',
-        weight: 1.5,
+        radius: isSelected ? 7 : 3.5,
+        fillColor: isSelected ? '#2563eb' : 'white',
+        color: isSelected ? 'white' : '#2563eb',
+        weight: isSelected ? 2 : 1.5,
         fillOpacity: 1,
         opacity: 1,
         zIndexOffset: isSelected ? 500 : 100
